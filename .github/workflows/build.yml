@@ -1,0 +1,137 @@
+name: Build Nexora Homeopathic POS (Windows EXE + Android APK)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-exe:
+    name: Windows Setup Installer & Portable EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python Dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Compile Fast Installed App (--onedir, No Console, Auto-Exit)
+        run: |
+          pyinstaller --noconfirm --onedir --noconsole `
+            --name "Nexora_Hemopathic_v3.6" `
+            --icon "assets\app-icon.ico" `
+            --add-data "frontend;frontend" `
+            --add-data "assets;assets" `
+            --collect-submodules "backend" `
+            --hidden-import "uvicorn.logging" `
+            --hidden-import "uvicorn.loops" `
+            --hidden-import "uvicorn.loops.auto" `
+            --hidden-import "uvicorn.protocols" `
+            --hidden-import "uvicorn.protocols.http" `
+            --hidden-import "uvicorn.protocols.http.auto" `
+            --hidden-import "uvicorn.protocols.websockets" `
+            --hidden-import "uvicorn.protocols.websockets.auto" `
+            --hidden-import "uvicorn.lifespan" `
+            --hidden-import "uvicorn.lifespan.on" `
+            --hidden-import "pymysql" `
+            desktop_launcher.py
+
+      - name: Build Windows Setup.exe Installer with Inno Setup 6
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc installer_nexora.iss
+
+      - name: Compile Standalone Portable EXE (--onefile, Auto-Exit)
+        run: |
+          pyinstaller --noconfirm --onefile --noconsole `
+            --name "Nexora_Hemopathic_v3.6_Portable" `
+            --icon "assets\app-icon.ico" `
+            --add-data "frontend;frontend" `
+            --add-data "assets;assets" `
+            --collect-submodules "backend" `
+            --hidden-import "uvicorn.logging" `
+            --hidden-import "uvicorn.loops" `
+            --hidden-import "uvicorn.loops.auto" `
+            --hidden-import "uvicorn.protocols" `
+            --hidden-import "uvicorn.protocols.http" `
+            --hidden-import "uvicorn.protocols.http.auto" `
+            --hidden-import "uvicorn.protocols.websockets" `
+            --hidden-import "uvicorn.protocols.websockets.auto" `
+            --hidden-import "uvicorn.lifespan" `
+            --hidden-import "uvicorn.lifespan.on" `
+            --hidden-import "pymysql" `
+            desktop_launcher.py
+
+      - name: Upload Windows Setup Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexora_Hemopathic_v3.6_Windows_Setup_Installer
+          path: dist_installer/Nexora_Hemopathic_v3.6_Setup.exe
+
+      - name: Upload Portable Windows EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexora_Hemopathic_v3.6_Portable_EXE
+          path: dist/Nexora_Hemopathic_v3.6_Portable.exe
+
+  build-android-apk:
+    name: Android Mobile APK (Capacitor)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up Java 21 (Required for Capacitor 6.2+ Gradle Builds)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install Capacitor Dependencies & Share Plugins
+        run: npm install
+
+      - name: Prepare Mobile-Optimized Web Assets (www/)
+        run: npm run prepare:www
+
+      - name: Add Android Platform & Sync Capacitor
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Apply Custom App Icon & Cleartext Traffic Permission
+        run: node scripts/apply_android_icon.js
+
+      - name: Build Android APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Rename APK Artifact
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Nexora_Hemopathic_v3.6.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexora_Hemopathic_v3.6_Android_APK
+          path: Nexora_Hemopathic_v3.6.apk
